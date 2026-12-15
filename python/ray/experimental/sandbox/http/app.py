@@ -11,7 +11,8 @@ set, and ``build_app`` refuses to build without it unless
 ``allow_unauthenticated`` is set: Serve's proxies listen on every node's
 address, so a platform edge's own token doesn't cover callers inside the
 cluster's network. Clients may request only the network modes in
-``allowed_network_modes`` and ``rootless=False`` only with ``allow_rootful``.
+``allowed_network_modes``, ``rootless=False`` only with ``allow_rootful``,
+and only the backends in ``allowed_backends``.
 
 The service holds no state: every sandbox lives in a named detached
 ``SandboxHost`` actor and every replica resolves them by name, so replicas
@@ -202,6 +203,7 @@ def create_app(
             "network": "none",
             "cidr_allowlist": None,
             "labels": {},
+            "backend": None,
             "error": None,
         }
 
@@ -266,6 +268,16 @@ def create_app(
         if not request.rootless and not settings.allow_rootful:
             raise _ApiError(
                 403, "forbidden", "rootless=false is not enabled on this server"
+            )
+        # Never a client's import path that the server doesn't list: the
+        # worker that hosts the sandbox would import and run it.
+        backend = request.backend or settings.default_backend
+        if request.backend is not None and backend not in settings.allowed_backends:
+            raise _ApiError(
+                403,
+                "forbidden",
+                f"backend={backend!r} is not enabled on this server; allowed: "
+                f"{', '.join(settings.allowed_backends) or 'none'}",
             )
         if (
             request.ttl_seconds is not None
@@ -346,6 +358,7 @@ def create_app(
             "dns": request.dns,
             "shell": request.shell,
             "rootless": request.rootless,
+            "backend": backend,
             "capabilities": capabilities,
             "cpu_limit": cpu_limit,
             "memory_limit_mb": memory_limit_mb,
@@ -394,6 +407,7 @@ def create_app(
             "network": request.network,
             "cidr_allowlist": cidr_allowlist,
             "labels": request.labels,
+            "backend": backend,
             "error": None,
         }
         return JSONResponse(status_code=202, content=info)

@@ -34,7 +34,7 @@ from ray.experimental.sandbox.image_manager import (
     ImageManager,
     get_default_oci_spec,
 )
-from ray.experimental.sandbox.runtime import SandboxRuntime
+from ray.experimental.sandbox.runtime import SandboxRuntime, _restore_backend
 from ray.experimental.sandbox.sandbox import Sandbox
 from ray.util.annotations import PublicAPI
 from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
@@ -57,6 +57,7 @@ def create(
     resources: Optional[Dict[str, float]] = None,
     disk: Union[str, int, float] = 0,
     num_gpus: Optional[float] = None,
+    backend: Optional[str] = None,
     **kwargs,
 ) -> ActorHandle:
     """Create a remote sandbox environment managed by a Ray actor.
@@ -103,6 +104,10 @@ def create(
         num_gpus: Number of GPUs to schedule the sandbox actor with. The
             sandbox gets every GPU Ray assigns the actor, exposed through CDI.
             This is the only way to give a sandbox created here GPUs.
+        backend: The sandbox backend: ``"gvisor"``, ``"substrate"``, or a
+            ``module:Class`` import path that the actor's worker can import.
+            None (default) uses the worker's ``RAY_SANDBOX_BACKEND``, else
+            gVisor.
         **kwargs: Additional options. The removed ``readonly`` option is
             still recognized: ``readonly=False`` is ignored with a
             deprecation warning, and ``readonly=True`` raises a
@@ -148,6 +153,7 @@ def create(
         cidr_allowlist=cidr_allowlist,
         capabilities=capabilities,
         disk=disk,
+        backend=backend,
         **kwargs,
     )
 
@@ -182,6 +188,7 @@ def restore(
     timeout_seconds: float = 30.0,
     remote: Optional[bool] = None,
     resources: Optional[Dict[str, float]] = None,
+    backend: Optional[str] = None,
     **kwargs,
 ) -> ActorHandle:
     """Restore a remote sandbox environment from a checkpoint managed by a Ray actor.
@@ -214,6 +221,11 @@ def restore(
             this process can't read needs ``remote=True`` with ``cpu`` and
             ``memory``, or the CheckpointPath that ``checkpoint()`` returned.
         resources: Custom logical resource requirements for the Ray actor.
+        backend: The sandbox backend, as in ``create``. None (default) uses
+            the worker's default backend, or the backend that took the
+            checkpoint when the default can't restore it. A backend that
+            can't restore the checkpoint raises ``SandboxError`` here, when
+            this process can read which backend took it.
         **kwargs: Additional options. The removed ``readonly`` option is
             handled as in ``create``.
 
@@ -221,6 +233,9 @@ def restore(
         A Sandbox actor handle.
     """
     pop_removed_readonly(kwargs)
+    if backend is not None:
+        # The actor would only fail on its first call.
+        _restore_backend(str(checkpoint_path), backend)
     recorded_cpu = None
     recorded_memory = None
     manifest_remote = False
@@ -327,6 +342,7 @@ def restore(
         ttl_seconds=ttl_seconds,
         remote=remote,
         timeout_seconds=timeout_seconds,
+        backend=backend,
         **kwargs,
     )
 

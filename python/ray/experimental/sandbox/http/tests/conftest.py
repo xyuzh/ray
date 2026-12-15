@@ -18,6 +18,11 @@ from typing import Any, Dict, List, Optional, Union
 
 import pytest
 
+from ray.experimental.sandbox.backend.base import (
+    BaseSandboxBackend,
+    ExecResult,
+    SandboxStatus,
+)
 from ray.experimental.sandbox.exceptions import (
     SandboxExecError,
     SandboxTimeoutError,
@@ -285,6 +290,62 @@ class LoopbackResolver(FakeResolver):
         return runtime
 
 
+class _FakeImages:
+    def pull_image(self, image: str, timeout_seconds: float = 120.0) -> str:
+        return f"/tmp/fake-images/{image}"
+
+
+class FakeBackend(BaseSandboxBackend):
+    """A sandbox backend that keeps files in memory, which ``SandboxRuntime``
+    builds from its import path, ``FAKE_BACKEND``."""
+
+    def __init__(self) -> None:
+        super().__init__(image_manager=_FakeImages())
+        self.configs: List[Any] = []
+        self.files: Dict[str, bytes] = {}
+
+    def create_sandbox(self, config: Any) -> str:
+        self.configs.append(config)
+        return f"fake-{len(self.configs)}"
+
+    def delete_sandbox(self, sandbox_id: str) -> None:
+        pass
+
+    def exec_command(self, sandbox_id: str, command: Any, **kwargs: Any) -> Any:
+        return ExecResult(0, "", "", 0.0)
+
+    def write_file(self, sandbox_id, path, content, append=False) -> None:
+        self.files[path] = content
+
+    def read_file(self, sandbox_id: str, path: str) -> bytes:
+        return self.files[path]
+
+    def get_status(self, sandbox_id: str) -> SandboxStatus:
+        return SandboxStatus.RUNNING
+
+    def checkpoint_sandbox(self, sandbox_id: str, **kwargs: Any) -> Dict[str, Any]:
+        raise NotImplementedError
+
+    def restore_sandbox(self, checkpoint_path: str, **kwargs: Any) -> str:
+        raise NotImplementedError
+
+    def pause_sandbox(self, sandbox_id, timeout_seconds=None) -> None:
+        pass
+
+    def resume_sandbox(self, sandbox_id, timeout_seconds=None) -> None:
+        pass
+
+
+FAKE_BACKEND = "ray.experimental.sandbox.http.tests.conftest:FakeBackend"
+
+
+class RealRuntimeResolver(FakeResolver):
+    """A ``FakeResolver`` whose hosts build their ``SandboxRuntime`` on the
+    spec's backend, as deployed hosts do."""
+
+    _runtime_factory = None
+
+
 @pytest.fixture
 def fake_resolver() -> FakeResolver:
     return FakeResolver()
@@ -334,12 +395,15 @@ def wait_until(predicate, timeout: float = 10.0, interval: float = 0.02) -> None
 
 
 __all__ = [
+    "FAKE_BACKEND",
+    "FakeBackend",
     "FakeExecResult",
     "FakeSandboxRuntime",
     "FakeHandle",
     "FakeResolver",
     "LoopbackResolver",
     "LoopbackRuntime",
+    "RealRuntimeResolver",
     "SandboxExecError",
     "SandboxTimeoutError",
     "wait_until",

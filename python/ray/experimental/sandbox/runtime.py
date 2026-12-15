@@ -42,6 +42,38 @@ def _checkpoint_format(checkpoint_path: str) -> Optional[str]:
         return None
 
 
+def _restore_backend(
+    checkpoint_path: str, backend: Optional[str] = None
+) -> Optional[str]:
+    """The backend to restore a checkpoint on.
+
+    Args:
+        checkpoint_path: The checkpoint's path or handle.
+        backend: The backend asked for; None means this process's default.
+
+    Returns:
+        ``backend`` when it, or the default for None, can restore the
+        checkpoint, or this process can't tell which backend took it.
+        Otherwise, for None, the backend that took the checkpoint.
+
+    Raises:
+        SandboxError: ``backend`` is set and can't restore the checkpoint.
+    """
+    found = _checkpoint_format(str(checkpoint_path))
+    if found is None:
+        return backend
+    expected = getattr(resolve_backend_factory(backend), "checkpoint_format", None)
+    if expected is None or expected == found:
+        return backend
+    if backend is None:
+        return found
+    raise SandboxError(
+        f"The checkpoint at '{checkpoint_path}' was taken by the {found} sandbox "
+        f"backend, which backend={backend!r} can't restore: pass "
+        f"backend={found!r}, or no backend"
+    )
+
+
 @PublicAPI(stability="alpha")
 class SandboxRuntime:
     """Low-level interface for managing local sandbox runtime environments."""

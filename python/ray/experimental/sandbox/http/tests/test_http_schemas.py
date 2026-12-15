@@ -43,6 +43,7 @@ EXPECTED_MODEL_FIELDS = {
         "dns",
         "shell",
         "cidr_allowlist",
+        "backend",
     },
     "ResourceSpec": {
         "cpu_request",
@@ -62,6 +63,7 @@ EXPECTED_MODEL_FIELDS = {
         "network",
         "cidr_allowlist",
         "labels",
+        "backend",
         "error",
     },
     "StartExecRequest": {

@@ -32,6 +32,7 @@ fragile. Unexpected exceptions still propagate and map to HTTP 500.
 """
 
 import asyncio
+import functools
 import logging
 import uuid
 from collections import OrderedDict
@@ -48,6 +49,7 @@ from typing import (
     Union,
 )
 
+from ray.experimental.sandbox.backend.registry import backend_name
 from ray.experimental.sandbox.config import (
     DEFAULT_PUBLIC_ALLOWLIST,
     normalize_cidr_allowlist,
@@ -86,6 +88,8 @@ class SandboxSpec(_SandboxSpecBase, total=False):
     cidr_allowlist: Optional[List[str]]
     shell: Optional[str]
     rootless: bool
+    # A name that SandboxRuntime takes; None: the host worker's default.
+    backend: Optional[str]
     capabilities: Optional[List[str]]
     cpu_limit: Optional[float]
     memory_limit_mb: Optional[int]
@@ -210,7 +214,8 @@ class SandboxHost:
         sandbox_id: The API-level sandbox id; also the detached actor's name.
         spec: Sandbox creation spec (validated request data).
         settings: Server limits (``max_output_bytes``, ``max_exec_history``).
-        runtime_factory: Test seam; defaults to ``SandboxRuntime``.
+        runtime_factory: Test seam; defaults to ``SandboxRuntime`` on the
+            spec's backend.
     """
 
     def __init__(
@@ -227,6 +232,8 @@ class SandboxHost:
         self._max_file_bytes = int(settings.get("max_file_bytes", 256 * 1024**2))
         self._runtime_factory = runtime_factory
         self._runtime: Optional["SandboxRuntime"] = None
+        # The backend's name, once boot() has resolved it.
+        self._backend: Optional[str] = None
         self._instance_id: Optional[str] = None
         self._status = "pending"
         self._error: Optional[str] = None
@@ -278,11 +285,13 @@ class SandboxHost:
             self._ttl_task = asyncio.create_task(self._ttl_watchdog(ttl_seconds))
 
         try:
+            backend = self._spec.get("backend")
+            self._backend = backend_name(backend)
             factory = self._runtime_factory
             if factory is None:
                 from ray.experimental.sandbox.runtime import SandboxRuntime
 
-                factory = SandboxRuntime
+                factory = functools.partial(SandboxRuntime, backend)
             self._runtime = factory()
             await asyncio.to_thread(
                 self._runtime.check_resources,
@@ -507,6 +516,7 @@ class SandboxHost:
             "network": self._spec.get("network", "none"),
             "cidr_allowlist": self._egress_allowlist(),
             "labels": dict(self._spec.get("labels") or {}),
+            "backend": self._backend,
             "error": self._error,
         }
 

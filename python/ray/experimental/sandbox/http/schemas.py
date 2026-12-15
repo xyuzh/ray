@@ -18,6 +18,8 @@ from pydantic import (
     model_validator,
 )
 
+from ray.experimental.sandbox.backend.registry import backend_name
+
 # Re-exported so the wire contract documents its default in one place; the
 # canonical definition (and rationale) lives in the core sandbox config.
 # The API defaults to Docker's set so images behave the way they do under
@@ -156,6 +158,15 @@ class CreateSandboxRequest(BaseModel):
             "otherwise gets 403."
         ),
     )
+    backend: Optional[str] = Field(
+        default=None,
+        description=(
+            "Sandbox backend: 'gvisor', 'substrate', or a 'module:Class' "
+            "import path. null uses the server's default_backend. The server "
+            "accepts only its allowed_backends (by default, none but "
+            "default_backend) and answers 403 for the others."
+        ),
+    )
     resources: Optional[ResourceSpec] = None
     labels: Dict[str, str] = Field(default_factory=dict)
     capabilities: Optional[List[str]] = Field(
@@ -209,6 +220,13 @@ class CreateSandboxRequest(BaseModel):
             raise ValueError("workdir must be an absolute path")
         return workdir
 
+    @field_validator("backend")
+    @classmethod
+    def _validate_backend(cls, backend: Optional[str]) -> Optional[str]:
+        # Normalized so that it compares with allowed_backends; nothing is
+        # imported here.
+        return backend_name(backend) if backend is not None else None
+
     @field_validator("network")
     @classmethod
     def _validate_network(cls, network: str) -> str:
@@ -261,6 +279,13 @@ class SandboxInfo(BaseModel):
         ),
     )
     labels: Dict[str, str] = Field(default_factory=dict)
+    backend: Optional[str] = Field(
+        default=None,
+        description=(
+            "Backend the sandbox runs on, such as 'gvisor'; null while the "
+            "server doesn't know it yet."
+        ),
+    )
     error: Optional[str] = Field(
         default=None, description="Failure detail when status is 'error'."
     )
@@ -378,6 +403,25 @@ class SandboxAPISettings(BaseModel):
             "the worker's real user rather than in a user namespace."
         ),
     )
+    default_backend: Optional[str] = Field(
+        default=None,
+        description=(
+            "Backend of a REST sandbox whose request names none, and of every "
+            "gRPC facade sandbox, whose clients can't name one: 'gvisor', "
+            "'substrate', or a 'module:Class' import path. null (default) "
+            "uses the RAY_SANDBOX_BACKEND of the worker that hosts the "
+            "sandbox, else gVisor."
+        ),
+    )
+    allowed_backends: Optional[List[str]] = Field(
+        default=None,
+        description=(
+            "Backends that REST clients may name, which must include "
+            "default_backend. An import path must be listed exactly. null "
+            "(default) allows only default_backend, or none when that's "
+            "null."
+        ),
+    )
     num_replicas: int = Field(default=1, ge=1)
     max_output_bytes: int = Field(
         default=10 * 1024 * 1024,
@@ -427,6 +471,24 @@ class SandboxAPISettings(BaseModel):
                 f"a subset of {VALID_NETWORK_MODES}"
             )
         return modes
+
+    @model_validator(mode="after")
+    def _validate_backends(self) -> "SandboxAPISettings":
+        # Names only: a backend's module needs to import on the workers that
+        # host sandboxes, not where the app is built.
+        default = self.default_backend
+        if default is not None:
+            default = self.default_backend = backend_name(default)
+        if self.allowed_backends is None:
+            self.allowed_backends = [default] if default is not None else []
+            return self
+        self.allowed_backends = [backend_name(name) for name in self.allowed_backends]
+        if default is not None and default not in self.allowed_backends:
+            raise ValueError(
+                f"default_backend {default!r} isn't in allowed_backends "
+                f"{self.allowed_backends}"
+            )
+        return self
 
 
 def _require_token_env(settings: SandboxAPISettings) -> None:

@@ -6,7 +6,7 @@ from ray.experimental.sandbox.backend.base import (
     SandboxStatus,
 )
 from ray.experimental.sandbox.config import SandboxConfig, pop_removed_readonly
-from ray.experimental.sandbox.runtime import SandboxRuntime
+from ray.experimental.sandbox.runtime import SandboxRuntime, _restore_backend
 
 
 @ray.remote
@@ -50,6 +50,11 @@ class Sandbox:
             :class:`~ray.experimental.sandbox.config.SandboxConfig`.
         restore_from: Path to checkpoint directory if restoring an existing sandbox.
         remote: If True, allow restore from a remote/shared checkpoint path across VM nodes.
+        backend: The sandbox backend: ``"gvisor"``, ``"substrate"``, or a
+            ``module:Class`` import path. None (default) uses this worker's
+            ``RAY_SANDBOX_BACKEND``, else gVisor; on restore, it uses the
+            backend that took the checkpoint when that default can't restore
+            it.
         **kwargs: Additional parameters passed to runtime. The removed
             ``readonly`` option is still recognized: ``readonly=False`` is
             ignored with a deprecation warning, and ``readonly=True`` raises
@@ -73,6 +78,7 @@ class Sandbox:
         disk: Optional[Union[str, int, float]] = None,
         restore_from: Optional[str] = None,
         remote: Optional[bool] = None,
+        backend: Optional[str] = None,
         **kwargs,
     ):
         if "gpu_ids" in kwargs:
@@ -98,7 +104,9 @@ class Sandbox:
             except Exception:
                 pass
 
-        self.runtime = SandboxRuntime()
+        if restore_from:
+            backend = _restore_backend(restore_from, backend)
+        self.runtime = SandboxRuntime(backend)
         if restore_from:
             restore_kwargs = dict(kwargs)
             if env is not None:

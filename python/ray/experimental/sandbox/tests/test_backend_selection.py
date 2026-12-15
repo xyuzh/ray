@@ -5,6 +5,9 @@ import sys
 
 import pytest
 
+import ray
+import ray.experimental.sandbox as sandbox
+import ray.experimental.sandbox.sandbox as sandbox_module
 from ray.experimental.sandbox.backend import registry
 from ray.experimental.sandbox.backend.base import (
     BaseSandboxBackend,
@@ -198,6 +201,117 @@ def test_whitespace_env_var_means_the_default(monkeypatch):
     assert registry.resolve_backend_factory() is GVisorSandboxBackend
     # Built-in names are case-insensitive.
     assert registry.resolve_backend_factory(" GVisor ") is GVisorSandboxBackend
+
+
+def test_backend_name_imports_nothing(monkeypatch):
+    monkeypatch.delenv(registry.RAY_SANDBOX_BACKEND_ENV, raising=False)
+    assert registry.backend_name() == "gvisor"
+    assert registry.backend_name(" SubStrate ") == "substrate"
+    assert registry.backend_name("no_such_module_xyz:B") == "no_such_module_xyz:B"
+    assert "no_such_module_xyz" not in sys.modules
+    for bad in ("qemu", "pkg.module:", ":Backend"):
+        with pytest.raises(ValueError):
+            registry.backend_name(bad)
+    monkeypatch.setenv(registry.RAY_SANDBOX_BACKEND_ENV, FAKE_BACKEND)
+    assert registry.backend_name() == FAKE_BACKEND
+
+
+def _sandbox_actor(**kwargs):
+    """Build the Sandbox actor's object in this process, as its worker does."""
+    actor_class = getattr(sandbox.Sandbox, "__ray_actor_class__", sandbox.Sandbox)
+    return actor_class(**kwargs)
+
+
+def test_sandbox_actor_runs_on_the_backend(monkeypatch):
+    monkeypatch.setattr(ray, "get_gpu_ids", lambda: [])
+    monkeypatch.delenv(registry.RAY_SANDBOX_BACKEND_ENV, raising=False)
+    actor = _sandbox_actor(image="busybox", backend=FAKE_BACKEND)
+    assert isinstance(actor.runtime.backend, FakeBackend)
+    assert [config.image for config in actor.runtime.backend.created] == ["busybox"]
+    # Nothing set: SandboxRuntime() reads the worker's RAY_SANDBOX_BACKEND.
+    monkeypatch.setenv(registry.RAY_SANDBOX_BACKEND_ENV, FAKE_BACKEND)
+    assert isinstance(_sandbox_actor(image="busybox").runtime.backend, FakeBackend)
+
+
+class _Options:
+    """Stands in for ``Sandbox.options()``, recording the actor's arguments."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, **actor_options):
+        return self
+
+    def remote(self, **kwargs):
+        self.calls.append(kwargs)
+        return "actor"
+
+
+def test_create_and_restore_pass_the_backend_to_the_actor(tmp_path, monkeypatch):
+    options = _Options()
+    monkeypatch.setattr(sandbox.Sandbox, "options", options)
+    sandbox.create("busybox")
+    sandbox.create("busybox", backend=FAKE_BACKEND)
+    ckpt = str(_checkpoint_dir(tmp_path / "ckpt"))
+    sandbox.restore(ckpt)
+    sandbox.restore(ckpt, backend="gvisor")
+    assert [call["backend"] for call in options.calls] == [
+        None,
+        FAKE_BACKEND,
+        None,
+        "gvisor",
+    ]
+
+
+def test_restore_refuses_a_backend_that_cant_restore_the_checkpoint(
+    tmp_path, monkeypatch
+):
+    """Before any actor exists, when this process can tell."""
+    options = _Options()
+    monkeypatch.setattr(sandbox.Sandbox, "options", options)
+    ckpt = _checkpoint_dir(
+        tmp_path / "ckpt",
+        {"version": "1.0", "sandbox_id": "sb-1", "backend": "substrate"},
+    )
+    for checkpoint in (str(ckpt), "substrate://ate-env/env-1?g=1"):
+        with pytest.raises(SandboxError, match="taken by the substrate"):
+            sandbox.restore(checkpoint, backend="gvisor")
+    assert options.calls == []
+
+
+@pytest.mark.parametrize(
+    "default, checkpoint, backend",
+    [
+        # The default can restore the checkpoint: nothing changes.
+        (None, "gvisor", None),
+        ("substrate", "handle", None),
+        # A backend without a checkpoint_format restores anything.
+        (FAKE_BACKEND, "handle", None),
+        # Otherwise the checkpoint's backend restores it.
+        (None, "handle", "substrate"),
+        ("substrate", "gvisor", "gvisor"),
+    ],
+)
+def test_restore_uses_the_backend_that_took_the_checkpoint(
+    tmp_path, monkeypatch, default, checkpoint, backend
+):
+    if default is None:
+        monkeypatch.delenv(registry.RAY_SANDBOX_BACKEND_ENV, raising=False)
+    else:
+        monkeypatch.setenv(registry.RAY_SANDBOX_BACKEND_ENV, default)
+    if checkpoint == "handle":
+        checkpoint = "substrate://ate-env/env-1?g=1"
+    else:
+        checkpoint = str(_checkpoint_dir(tmp_path / "ckpt"))  # gVisor's manifest
+    runtimes = []
+
+    def runtime(backend=None):
+        runtimes.append(backend)
+        return SandboxRuntime(backend=FakeBackend())
+
+    monkeypatch.setattr(sandbox_module, "SandboxRuntime", runtime)
+    _sandbox_actor(restore_from=checkpoint)
+    assert runtimes == [backend]
 
 
 if __name__ == "__main__":

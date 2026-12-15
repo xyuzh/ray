@@ -1,6 +1,7 @@
 """Selection of the sandbox backend that ``SandboxRuntime`` runs on.
 
-gVisor is the default. The ``backend`` argument of ``SandboxRuntime`` or the
+gVisor is the default. A ``backend`` argument (of ``SandboxRuntime``,
+``create`` and ``restore``, or a REST create request) or the
 ``RAY_SANDBOX_BACKEND`` environment variable selects another: ``gvisor``,
 ``substrate`` (Agent Substrate, see ``backend/substrate.py``), or an import
 path ``package.module:ClassName`` of a ``BaseSandboxBackend`` subclass. The
@@ -31,6 +32,35 @@ def load_import_path(path: str) -> Any:
     return obj
 
 
+def backend_name(name: Optional[str] = None) -> str:
+    """Return the name of the backend that ``name`` selects, without importing it.
+
+    Args:
+        name: Backend name; None reads ``RAY_SANDBOX_BACKEND`` and falls back
+            to ``gvisor``.
+
+    Returns:
+        A built-in name in lower case, or a ``module:Class`` import path.
+
+    Raises:
+        ValueError: ``name`` is neither.
+    """
+    if name is None:
+        name = os.environ.get(RAY_SANDBOX_BACKEND_ENV, "").strip() or DEFAULT_BACKEND
+    name = name.strip()
+    if ":" in name:
+        module_name, _, attr = name.partition(":")
+        if not module_name or not attr:
+            raise ValueError(f"Invalid sandbox backend import path {name!r}")
+        return name
+    if name.lower() not in BUILTIN_BACKENDS:
+        raise ValueError(
+            f"Unknown sandbox backend {name!r}: not one of "
+            f"{sorted(BUILTIN_BACKENDS)} and not a 'module:Class' import path"
+        )
+    return name.lower()
+
+
 def resolve_backend_factory(name: Optional[str] = None) -> Callable[[], Any]:
     """Return the class (or factory) of the named backend.
 
@@ -41,18 +71,8 @@ def resolve_backend_factory(name: Optional[str] = None) -> Callable[[], Any]:
     Returns:
         A callable that builds the backend.
     """
-    if name is None:
-        name = os.environ.get(RAY_SANDBOX_BACKEND_ENV, "").strip() or DEFAULT_BACKEND
-    name = name.strip()
-    if ":" in name:
-        return load_import_path(name)
-    path = BUILTIN_BACKENDS.get(name.lower())
-    if path is None:
-        raise ValueError(
-            f"Unknown sandbox backend {name!r}: not one of "
-            f"{sorted(BUILTIN_BACKENDS)} and not a 'module:Class' import path"
-        )
-    return load_import_path(path)
+    name = backend_name(name)
+    return load_import_path(BUILTIN_BACKENDS.get(name, name))
 
 
 def checkpoint_handle_info(checkpoint: str) -> Optional[Dict[str, Any]]:

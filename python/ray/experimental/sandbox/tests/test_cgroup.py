@@ -552,7 +552,7 @@ def test_actor_honors_explicit_zero_cpu_limit(monkeypatch):
         lambda: SimpleNamespace(get_assigned_resources=lambda: {"CPU": 2}),
     )
     monkeypatch.setattr(
-        "ray.experimental.sandbox.sandbox.SandboxRuntime", lambda: runtime
+        "ray.experimental.sandbox.sandbox.SandboxRuntime", lambda backend: runtime
     )
     actor = Sandbox.__ray_metadata__.modified_class(image="fake:latest", cpu=0)
     assert runtime._backend.configs[0].cpu == 0

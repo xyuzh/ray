@@ -1191,6 +1191,7 @@ class TestCheckpointRestore(unittest.TestCase):
                 ttl_seconds=None,
                 remote=None,
                 timeout_seconds=30.0,
+                backend=None,
             )
 
     def test_checkpoint_remote_flag(self):
