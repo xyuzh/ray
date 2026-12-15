@@ -113,6 +113,11 @@ async def _actor_call(sandbox_id: str, awaitable: Awaitable[Any]) -> Any:
                 "unschedulable",
                 f"sandbox {sandbox_id} cannot be scheduled: {str(exc)[:300]}",
             ) from exc
+        if isinstance(exc, NotImplementedError):
+            # The sandbox's backend can't do this; Ray keeps the cause's type.
+            raise _ApiError(
+                501, "unsupported", str(getattr(exc, "cause", exc))
+            ) from exc
         raise
 
 

@@ -30,7 +30,7 @@ from typing import (
 )
 
 import ray
-from ray.experimental.sandbox._internal import cdi, egress_guard, overlayfs
+from ray.experimental.sandbox._internal import cdi, egress_guard, image_push, overlayfs
 from ray.experimental.sandbox._internal.cgroup import (
     SandboxCgroup,
     SandboxCgroupManager,
@@ -1671,6 +1671,30 @@ class GVisorSandboxBackend(BaseSandboxBackend):
             finally:
                 if not paused:
                     self.resume_sandbox(sandbox_id, timeout_seconds=60)
+
+    def commit_sandbox(
+        self,
+        sandbox_id: str,
+        image: str,
+        env: Optional[Dict[str, str]] = None,
+        timeout_seconds: float = 1800.0,
+    ) -> str:
+        """Push the base image and the rootfs upper layer; see the base class."""
+        cfg = self.get_config(sandbox_id)
+        images_dir = self._image_manager.images_dir
+        # Fail before the export, which pauses a running sandbox.
+        image_push.validate_commit(cfg.image, image, images_dir)
+        with tempfile.TemporaryDirectory(
+            prefix="commit-", dir=self.sandbox_dir(sandbox_id)
+        ) as directory:
+            rootfs_tar = os.path.join(directory, "rootfs.tar")
+            self.export_rootfs_changes(sandbox_id, rootfs_tar, timeout=timeout_seconds)
+            layers = image_push.build_layers(
+                rootfs_tar, directory, self.mount_points(sandbox_id)
+            )
+            return image_push.push_image(
+                cfg.image, image, layers, env, images_dir, timeout_seconds
+            )
 
     def _run_runsc_command(
         self,

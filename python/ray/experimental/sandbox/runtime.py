@@ -1,11 +1,9 @@
 import asyncio
 import json
 import os
-import tempfile
 import threading
 from typing import Callable, Dict, List, Optional, Union
 
-from ray.experimental.sandbox._internal import image_push
 from ray.experimental.sandbox.backend.base import (
     BaseSandboxBackend,
     ExecResult,
@@ -448,32 +446,13 @@ class SandboxRuntime:
 
         Returns:
             The immutable ``registry/repo@sha256:...`` reference.
+
+        Raises:
+            NotImplementedError: The backend can't commit; only gVisor can.
         """
-        if not hasattr(self._backend, "export_rootfs_changes"):
-            raise NotImplementedError(
-                f"{type(self._backend).__name__} does not support commit()"
-            )
-        cfg = self._backend.get_config(instance_id)
-        # Fail before the export, which pauses a running sandbox.
-        image_push.validate_commit(cfg.image, image, self._image_manager.images_dir)
-        with tempfile.TemporaryDirectory(
-            prefix="commit-", dir=self._backend.sandbox_dir(instance_id)
-        ) as directory:
-            rootfs_tar = os.path.join(directory, "rootfs.tar")
-            self._backend.export_rootfs_changes(
-                instance_id, rootfs_tar, timeout=timeout_seconds
-            )
-            layers = image_push.build_layers(
-                rootfs_tar, directory, self._backend.mount_points(instance_id)
-            )
-            return image_push.push_image(
-                cfg.image,
-                image,
-                layers,
-                env,
-                self._image_manager.images_dir,
-                timeout_seconds,
-            )
+        return self._backend.commit_sandbox(
+            instance_id, image, env=env, timeout_seconds=timeout_seconds
+        )
 
     def checkpoint(
         self,

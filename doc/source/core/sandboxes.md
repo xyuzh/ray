@@ -892,7 +892,7 @@ If the sandbox can't reach any resolver, `network="host"` uses the node's own `/
 
 `SandboxRuntime` runs sandboxes through a backend, and gVisor is the default. A backend's name is `gvisor`, `substrate`, or the import path of a backend class, such as `my_pkg.backends:MyBackend`. A backend subclasses `ray.experimental.sandbox.backend.base.BaseSandboxBackend`.
 
-Some operations depend on the backend. `SandboxRuntime.commit()` works only on gVisor and raises `NotImplementedError` on a backend that can't export a root filesystem. `SandboxRuntime.delete_checkpoint()` deletes a checkpoint that you no longer need. On gVisor, it deletes the checkpoint's directory.
+`SandboxRuntime.delete_checkpoint()` deletes a checkpoint that you no longer need. On gVisor, it deletes the checkpoint's directory.
 
 ### Choosing a backend
 
@@ -907,6 +907,8 @@ Each API picks a backend per sandbox. When nothing names one, the process that h
 The REST API reports a sandbox's backend in its `backend` field.
 
 `restore()` without `backend` uses the worker's default backend when that backend can restore the checkpoint, and otherwise the backend that took the checkpoint, as its manifest or `substrate://` handle says. A `backend` that can't restore the checkpoint raises `SandboxError` before the actor starts. `SandboxRuntime.restore()` refuses a checkpoint that another backend took, with an error that names that backend.
+
+A backend raises `NotImplementedError` for an operation it doesn't support, and the REST API answers `501 unsupported` and the gRPC facade `UNIMPLEMENTED`. For example, `commit()` works only on gVisor, and Substrate sandboxes can't change their egress allowlist. Creation options that a backend can't honor fail the creation instead. See [Sandbox options on Substrate](#sandbox-options-on-substrate).
 
 ### gVisor backend
 
@@ -1119,7 +1121,7 @@ All endpoints sit under `/api/v1`. Except for `GET /health`, they require `Autho
 | `PUT /sandboxes/{id}/files?path=/abs/path` | Write the raw request body to a file in the sandbox. Returns `413` above `max_file_bytes`, and `409 write_failed` when the sandbox can't write the path, such as a directory or a read-only mount. Pass `append=true` to extend the file, which lets clients chunk large uploads under proxy body-size limits. |
 | `GET /sandboxes/{id}/files?path=/abs/path` | Read a file from the sandbox as `application/octet-stream`. |
 
-Errors use a JSON envelope of the form `{"error": {"code": "...", "message": "..."}}`. The codes are `401 unauthorized`, `403 forbidden` for a network mode, a backend, or `rootless: false` the server doesn't allow, `404 sandbox_not_found`, `404 exec_not_found`, `404 file_not_found`, `409 conflict`, `409 unschedulable`, `409 write_failed`, `400 invalid_request`, `413 payload_too_large`, `503 sandbox_unavailable` for an actor that's briefly unreachable, such as during a restart, and FastAPI's native `422` for schema violations. The full OpenAPI schema is served at `/openapi.json`.
+Errors use a JSON envelope of the form `{"error": {"code": "...", "message": "..."}}`. The codes are `401 unauthorized`, `403 forbidden` for a network mode, a backend, or `rootless: false` the server doesn't allow, `404 sandbox_not_found`, `404 exec_not_found`, `404 file_not_found`, `409 conflict`, `409 unschedulable`, `409 write_failed`, `400 invalid_request`, `413 payload_too_large`, `501 unsupported` for an operation that the sandbox's backend doesn't support, `503 sandbox_unavailable` for an actor that's briefly unreachable, such as during a restart, and FastAPI's native `422` for schema violations. The full OpenAPI schema is served at `/openapi.json`.
 
 Keep this server behavior in mind:
 

@@ -115,6 +115,15 @@ def test_commit_needs_backend_support():
     with pytest.raises(NotImplementedError, match="FakeBackend"):
         rt.commit("fake-1", "registry.example/repo:tag")
 
+    class Commits(FakeBackend):
+        def commit_sandbox(self, sandbox_id, image, env=None, timeout_seconds=0):
+            return f"{image}@{sandbox_id}"
+
+    rt = SandboxRuntime(backend=Commits())
+    assert rt.commit("fake-1", "registry.example/repo:tag") == (
+        "registry.example/repo:tag@fake-1"
+    )
+
 
 def test_check_resources_delegates_to_the_backend():
     class Checks(FakeBackend):

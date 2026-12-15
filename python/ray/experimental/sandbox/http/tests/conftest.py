@@ -296,8 +296,8 @@ class _FakeImages:
 
 
 class FakeBackend(BaseSandboxBackend):
-    """A sandbox backend that keeps files in memory, which ``SandboxRuntime``
-    builds from its import path, ``FAKE_BACKEND``."""
+    """A sandbox backend that keeps files in memory and can't append to them,
+    which ``SandboxRuntime`` builds from its import path, ``FAKE_BACKEND``."""
 
     def __init__(self) -> None:
         super().__init__(image_manager=_FakeImages())
@@ -315,6 +315,8 @@ class FakeBackend(BaseSandboxBackend):
         return ExecResult(0, "", "", 0.0)
 
     def write_file(self, sandbox_id, path, content, append=False) -> None:
+        if append:
+            raise NotImplementedError("FakeBackend can't append to a file")
         self.files[path] = content
 
     def read_file(self, sandbox_id: str, path: str) -> bytes:

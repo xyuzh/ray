@@ -1,4 +1,5 @@
-"""How the REST app and the gRPC facade pick a sandbox's backend.
+"""How the REST app and the gRPC facade pick a sandbox's backend, and what
+they answer when the backend can't do something.
 
 The hosts here build their ``SandboxRuntime`` as deployed hosts do, on the
 in-memory ``FakeBackend`` that ``FAKE_BACKEND`` names, so no runsc is needed.
@@ -14,7 +15,10 @@ from fastapi.testclient import TestClient
 from grpc import StatusCode
 
 from ray.experimental.sandbox.backend.registry import RAY_SANDBOX_BACKEND_ENV
-from ray.experimental.sandbox.http._proto import sandbox_control_pb2 as api_pb2
+from ray.experimental.sandbox.http._proto import (
+    sandbox_control_pb2 as api_pb2,
+    sandbox_exec_pb2 as sr_pb2,
+)
 from ray.experimental.sandbox.http.app import create_app
 from ray.experimental.sandbox.http.grpc_facade import RaySandboxFacade
 from ray.experimental.sandbox.http.schemas import SandboxAPISettings
@@ -200,6 +204,41 @@ def test_facade_sandboxes_run_on_the_default_backend() -> None:
     assert host._spec["backend"] == FAKE_BACKEND
     assert type(host._runtime.backend).__name__ == "FakeBackend"
     assert host._info()["backend"] == FAKE_BACKEND
+
+
+def test_what_the_backend_cant_do_is_unimplemented() -> None:
+    """NotImplementedError from a backend is 501 on REST and UNIMPLEMENTED on
+    the facade, for every call that reaches the backend."""
+    resolver = RealRuntimeResolver()
+    settings = SandboxAPISettings(default_backend=FAKE_BACKEND)
+    with TestClient(create_app(settings, handle_resolver=resolver)) as client:
+        sandbox_id = _create(client).json()["sandbox_id"]
+        _running(client, sandbox_id)
+        url = f"{BASE}/{sandbox_id}/files"
+        assert client.put(url, params={"path": "/a"}, content=b"x").status_code == 204
+        response = client.put(url, params={"path": "/a", "append": True}, content=b"y")
+        assert response.status_code == 501, response.text
+        assert response.json()["error"] == {
+            "code": "unsupported",
+            "message": "FakeBackend can't append to a file",
+        }
+
+    async def set_network_access() -> StatusCode:
+        facade = RaySandboxFacade(settings, handle_resolver=resolver)
+        host = await _facade_sandbox(facade, resolver)
+        request = sr_pb2.TaskSetNetworkAccessRequest(
+            task_id=host._sandbox_id,
+            network_access=api_pb2.NetworkAccess(
+                network_access_type=api_pb2.NetworkAccess.ALLOWLIST,
+                allowed_cidrs=["10.0.0.0/8"],
+            ),
+        )
+        with pytest.raises(_Aborted) as aborted:
+            # FakeBackend keeps BaseSandboxBackend's set_egress_allowlist.
+            await facade.TaskSetNetworkAccess(request, _Context())
+        return aborted.value.code
+
+    assert asyncio.run(set_network_access()) == StatusCode.UNIMPLEMENTED
 
 
 if __name__ == "__main__":

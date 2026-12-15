@@ -20,6 +20,7 @@ import pytest
 
 from ray.experimental.sandbox._internal.image_utils import image_cache_name
 from ray.experimental.sandbox.backend.base import ExecResult, SandboxStatus
+from ray.experimental.sandbox.backend.gvisor import GVisorSandboxBackend
 from ray.experimental.sandbox.config import SandboxConfig
 from ray.experimental.sandbox.exceptions import SandboxError
 from ray.experimental.sandbox.runtime import SandboxRuntime
@@ -401,14 +402,12 @@ def test_commit_fails_before_exporting_the_rootfs(
         image_dir.mkdir()
         (image_dir / ".manifest.json").write_text(json.dumps({"config": {}}))
         (image_dir / ".image_config.json").write_text("{}")
-    runtime = _fake_runtime()
-    runtime._image_manager = Mock(images_dir=str(tmp_path))
-    runtime._backend = Mock()
-    runtime._backend.get_config.return_value = SandboxConfig(image=base)
+    backend = Mock(_image_manager=Mock(images_dir=str(tmp_path)))
+    backend.get_config.return_value = SandboxConfig(image=base)
 
     with pytest.raises(SandboxError, match=match):
-        runtime.commit("sandbox", target)
-    runtime._backend.export_rootfs_changes.assert_not_called()
+        GVisorSandboxBackend.commit_sandbox(backend, "sandbox", target)
+    backend.export_rootfs_changes.assert_not_called()
 
 
 def test_ttl_is_enforced_by_the_runtime():

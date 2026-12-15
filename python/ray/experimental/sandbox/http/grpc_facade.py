@@ -315,6 +315,9 @@ def _actor_error(exc: Exception) -> Optional[_RpcError]:
             StatusCode.FAILED_PRECONDITION,
             f"sandbox cannot be scheduled: {str(exc)[:300]}",
         )
+    if isinstance(exc, NotImplementedError):
+        # The sandbox's backend can't do this; Ray keeps the cause's type.
+        return _RpcError(StatusCode.UNIMPLEMENTED, str(getattr(exc, "cause", exc)))
     return None
 
 

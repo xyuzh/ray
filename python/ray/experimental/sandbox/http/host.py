@@ -900,7 +900,7 @@ class SandboxHost:
                 await asyncio.to_thread(
                     self._runtime.set_egress_allowlist, self._instance_id, cidrs
                 )
-            except (SandboxError, NotImplementedError) as exc:
+            except SandboxError as exc:
                 return {"error_code": "internal", "message": str(exc)}
             self._spec["cidr_allowlist"] = cidrs
             return self._info()

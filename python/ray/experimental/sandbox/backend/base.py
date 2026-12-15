@@ -79,7 +79,12 @@ ExecutionResult = ExecResult
 
 
 class BaseSandboxBackend(ABC):
-    """Abstract Base Class defining the contract for Sandbox Backends."""
+    """Abstract Base Class defining the contract for Sandbox Backends.
+
+    A backend that can't do an operation raises ``NotImplementedError``,
+    which the default of each optional method does. The HTTP API answers it
+    with 501 and the gRPC facade with UNIMPLEMENTED.
+    """
 
     #: The ``backend`` that this backend's checkpoint manifests carry (a
     #: manifest without the field is gVisor's), or None to skip the check.
@@ -222,6 +227,29 @@ class BaseSandboxBackend(ABC):
             f"{type(self).__name__} does not support changing a sandbox's "
             "egress allowlist"
         )
+
+    def commit_sandbox(
+        self,
+        sandbox_id: str,
+        image: str,
+        env: Optional[Dict[str, str]] = None,
+        timeout_seconds: float = 1800.0,
+    ) -> str:
+        """Push the sandbox's base image and root filesystem changes to a registry.
+
+        Optional: a backend that can't export a sandbox's root filesystem
+        leaves this unimplemented. See ``SandboxRuntime.commit``.
+
+        Args:
+            sandbox_id: Unique string identifier of the sandbox.
+            image: Target reference with a tag, such as ``registry/repo:tag``.
+            env: Variables to replace or extend the base image config's Env.
+            timeout_seconds: Timeout for export and each registry request.
+
+        Returns:
+            The immutable ``registry/repo@sha256:...`` reference.
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not support commit()")
 
     @abstractmethod
     def checkpoint_sandbox(
